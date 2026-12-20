@@ -6,6 +6,8 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
@@ -18,6 +20,7 @@ public final class HiberniaScheduler {
 
     private final HiberniaMod mod;
     private final ExecutorService asyncExecutor;
+    private final ScheduledExecutorService scheduledExecutor;
 
     @Inject
     public HiberniaScheduler(HiberniaMod mod) {
@@ -26,6 +29,11 @@ public final class HiberniaScheduler {
         this.asyncExecutor = Executors.newFixedThreadPool(2, runnable -> {
             Thread thread = new Thread(runnable,
                     "hibernia-" + mod.modId() + "-async-" + counter.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        });
+        this.scheduledExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "hibernia-" + mod.modId() + "-scheduled");
             thread.setDaemon(true);
             return thread;
         });
@@ -61,7 +69,20 @@ public final class HiberniaScheduler {
         });
     }
 
+    /** Schedule a one-off background task after a server-tick delay (50 ms per tick). */
+    public void runLater(long delayTicks, Runnable task) {
+        long delayMillis = Math.max(0L, delayTicks) * 50L;
+        scheduledExecutor.schedule(() -> {
+            try {
+                task.run();
+            } catch (Throwable t) {
+                mod.logger().log(Level.SEVERE, "Scheduled framework task failed", t);
+            }
+        }, delayMillis, TimeUnit.MILLISECONDS);
+    }
+
     public void shutdown() {
+        scheduledExecutor.shutdownNow();
         asyncExecutor.shutdownNow();
     }
 }

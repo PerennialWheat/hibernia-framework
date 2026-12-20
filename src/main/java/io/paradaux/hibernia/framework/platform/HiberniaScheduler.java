@@ -6,6 +6,7 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -60,25 +61,54 @@ public final class HiberniaScheduler {
 
     /** Run on one of the framework's background worker threads. */
     public void runAsync(Runnable task) {
-        asyncExecutor.execute(() -> {
-            try {
-                task.run();
-            } catch (Throwable t) {
-                mod.logger().log(Level.SEVERE, "Async framework task failed", t);
-            }
-        });
+        try {
+            asyncExecutor.execute(() -> {
+                try {
+                    task.run();
+                } catch (Throwable t) {
+                    mod.logger().log(Level.SEVERE, "Async framework task failed", t);
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+            // Executor is shutting down.
+        }
     }
 
     /** Schedule a one-off background task after a server-tick delay (50 ms per tick). */
     public void runLater(long delayTicks, Runnable task) {
         long delayMillis = Math.max(0L, delayTicks) * 50L;
-        scheduledExecutor.schedule(() -> {
-            try {
-                task.run();
-            } catch (Throwable t) {
-                mod.logger().log(Level.SEVERE, "Scheduled framework task failed", t);
-            }
-        }, delayMillis, TimeUnit.MILLISECONDS);
+        try {
+            scheduledExecutor.schedule(() -> {
+                try {
+                    task.run();
+                } catch (Throwable t) {
+                    mod.logger().log(Level.SEVERE, "Scheduled framework task failed", t);
+                }
+            }, delayMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ignored) {
+            // Executor is shutting down.
+        }
+    }
+
+    /**
+     * Schedule a repeating background task using server-tick delays (50 ms per tick).
+     * The delay is measured from the end of the previous run, so a slow task never
+     * overlaps itself.
+     */
+    public void runTimer(long initialDelayTicks, long periodTicks, Runnable task) {
+        long initialDelayMillis = Math.max(0L, initialDelayTicks) * 50L;
+        long periodMillis = Math.max(1L, periodTicks) * 50L;
+        try {
+            scheduledExecutor.scheduleWithFixedDelay(() -> {
+                try {
+                    task.run();
+                } catch (Throwable t) {
+                    mod.logger().log(Level.SEVERE, "Scheduled framework task failed", t);
+                }
+            }, initialDelayMillis, periodMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ignored) {
+            // Executor is shutting down.
+        }
     }
 
     public void shutdown() {

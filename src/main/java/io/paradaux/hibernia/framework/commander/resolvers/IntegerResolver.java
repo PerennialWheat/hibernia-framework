@@ -1,7 +1,7 @@
 package io.paradaux.hibernia.framework.commander.resolvers;
 
 import io.paradaux.hibernia.framework.commander.spi.ParameterResolver;
-import org.bukkit.command.CommandSender;
+import net.minecraft.commands.CommandSourceStack;
 
 import java.util.Optional;
 
@@ -10,7 +10,7 @@ public class IntegerResolver implements ParameterResolver<Integer> {
         return Integer.class;
     }
 
-    public Optional<Integer> resolve(String token, CommandSender sender) {
+    public Optional<Integer> resolve(String token, CommandSourceStack sender) {
         try {
             return Optional.of(Integer.parseInt(token));
         } catch (NumberFormatException e) {

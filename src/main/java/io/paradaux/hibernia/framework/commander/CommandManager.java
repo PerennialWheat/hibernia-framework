@@ -7,29 +7,29 @@ import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
-import io.papermc.paper.command.brigadier.CommandSourceStack;
-import io.papermc.paper.command.brigadier.Commands;
-import io.papermc.paper.plugin.lifecycle.event.LifecycleEventManager;
-import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import io.paradaux.hibernia.framework.commander.annotations.*;
 import io.paradaux.hibernia.framework.commander.resolvers.BigDecimalResolver;
 import io.paradaux.hibernia.framework.commander.resolvers.BooleanResolver;
 import io.paradaux.hibernia.framework.commander.resolvers.IntegerResolver;
 import io.paradaux.hibernia.framework.commander.resolvers.LongResolver;
-import io.paradaux.hibernia.framework.commander.resolvers.OfflinePlayerResolver;
 import io.paradaux.hibernia.framework.commander.resolvers.StringResolver;
 import io.paradaux.hibernia.framework.commander.spi.CommandHandler;
 import io.paradaux.hibernia.framework.commander.spi.ParameterResolver;
+import io.paradaux.hibernia.framework.exceptions.BadCommandException;
 import io.paradaux.hibernia.framework.exceptions.ConflictException;
+import io.paradaux.hibernia.framework.exceptions.ExceedsLimitException;
 import io.paradaux.hibernia.framework.exceptions.NoPermissionException;
 import io.paradaux.hibernia.framework.exceptions.NotFoundException;
-import io.paradaux.hibernia.framework.exceptions.BadCommandException;
-import io.paradaux.hibernia.framework.exceptions.ExceedsLimitException;
+import io.paradaux.hibernia.framework.platform.HiberniaMod;
+import io.paradaux.hibernia.framework.platform.HiberniaScheduler;
+import io.paradaux.hibernia.framework.platform.PermissionChecker;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
-import org.bukkit.command.CommandSender;
-import org.bukkit.plugin.Plugin;
-import org.bukkit.plugin.java.JavaPlugin;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -38,50 +38,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 
 /**
- * Central manager for registering and dispatching plugin commands.
- *
- * <p>Responsibilities are split across small collaborators: {@link RouteBinder}
- * parses and validates routes, {@link CommandTreeBuilder} builds the Brigadier tree
- * and enforces conflict guarantees, and {@link ErrorRenderer} maps exceptions to user
- * feedback. This class orchestrates them — scanning handlers, wiring the lifecycle
- * event, resolving arguments at dispatch time and exposing the route index.</p>
- *
- * <p>Route syntax:
- * literals are plain tokens, required arguments are {@code <name>}, optional
- * arguments are {@code [name]}. Optional segments must form the tail of the
- * route — the command is also executable with the optional tail omitted, in
- * which case the {@link OptionalArg} defaults apply.</p>
- *
- * <p>Validation:
- * routes are validated when commands are registered, not when they are first
- * run. A route placeholder with no matching parameter, a required @Arg missing
- * from the route, a literal following an optional segment, or two routes
- * binding the same path all fail registration with a descriptive
- * {@link IllegalStateException}. A failing handler class is skipped and logged;
- * other handlers still register.</p>
- *
- * <p>Resolvers:
- * Parameter resolution and suggestions are delegated to registered {@link ParameterResolver}
- * implementations. Built-in resolvers for String, Integer, Long, BigDecimal, Boolean and
- * OfflinePlayer are registered by default; additional resolvers may be provided via
- * dependency injection into the constructor.</p>
- *
- * <p>Error handling:
- * the framework's HTTP-semantic exceptions ({@link NotFoundException},
- * {@link ConflictException}, {@link BadCommandException}, {@link ExceedsLimitException},
- * {@link NoPermissionException}) thrown from a handler are caught and rendered via
- * {@link ErrorRenderer}; each maps to a {@code hibernia.error.*} key in the consumer's
- * {@code messages.properties} when a {@code Message} bean is bound.</p>
- *
- * <p>Threading:
- * Commands annotated with {@link Async} are dispatched asynchronously; sender messages and
- * other Bukkit main-thread operations are scheduled back onto the main thread where necessary.</p>
+ * Central manager for registering and dispatching framework commands on NeoForge.
+ * Route annotations, validation, resolvers and error rendering are unchanged from
+ * the Paper framework; registration hooks {@code RegisterCommandsEvent} and dispatch
+ * uses Brigadier's {@link CommandSourceStack}.
  */
 @Singleton
 @Slf4j
 public class CommandManager {
 
-    /** messages.properties keys consulted (when a Message bean is bound) before the built-in defaults. */
     public static final String KEY_NO_PERMISSION    = "hibernia.error.no-permission";
     public static final String KEY_INVALID_ARGUMENT = "hibernia.error.invalid-argument";
     public static final String KEY_BAD_COMMAND      = "hibernia.error.bad-command";
@@ -90,16 +55,16 @@ public class CommandManager {
     public static final String KEY_EXCEEDS_LIMIT    = "hibernia.error.exceeds-limit";
     public static final String KEY_INTERNAL         = "hibernia.error.internal";
 
-    /** Sentinel cached for parameter types that have no assignable resolver (so misses aren't re-walked). */
     private static final ParameterResolver<?> NO_RESOLVER = new ParameterResolver<>() {
         public Class<Object> type() { return Object.class; }
-        public Optional<Object> resolve(String token, CommandSender sender) { return Optional.empty(); }
+        public Optional<Object> resolve(String token, CommandSourceStack sender) { return Optional.empty(); }
     };
 
-    private final JavaPlugin plugin;
+    private final HiberniaMod mod;
+    private final HiberniaScheduler scheduler;
+    private final PermissionChecker permissions;
     private final Set<CommandHandler> handlers;
     private final Map<Class<?>, ParameterResolver<?>> resolvers = new ConcurrentHashMap<>();
-    /** Memoised resolution of a parameter type to its servicing resolver (incl. supertype/wrapper matches). */
     private final Map<Class<?>, ParameterResolver<?>> resolverCache = new ConcurrentHashMap<>();
 
     private final RouteBinder routeBinder = new RouteBinder();
@@ -109,53 +74,25 @@ public class CommandManager {
     private final Map<String, Long> routeCounts = new ConcurrentHashMap<>();
     private volatile List<RouteInfo> routeIndex = List.of();
 
-    /**
-     * Create a CommandManager without an injector. Error messages always use the
-     * built-in MiniMessage defaults rather than a consumer-bound {@code Message}.
-     *
-     * @param plugin the JavaPlugin instance used for scheduling and lifecycle
-     * @param handlers the set of discovered CommandHandler instances to register
-     * @param resolverSet additional ParameterResolver implementations to register
-     */
-    public CommandManager(JavaPlugin plugin, Set<CommandHandler> handlers, Set<ParameterResolver<?>> resolverSet) {
-        this(plugin, handlers, resolverSet, null);
-    }
-
-    /**
-     * Create a CommandManager.
-     *
-     * @param plugin the JavaPlugin instance used for scheduling and lifecycle
-     * @param handlers the set of discovered CommandHandler instances to register
-     * @param resolverSet additional ParameterResolver implementations to register
-     * @param injector the Guice injector, used to discover an explicitly bound
-     *                 {@code Message} bean for rendering error feedback (optional)
-     */
     @Inject
-    public CommandManager(JavaPlugin plugin, Set<CommandHandler> handlers,
-                          Set<ParameterResolver<?>> resolverSet, Injector injector) {
-        this.plugin = plugin;
+    public CommandManager(HiberniaMod mod, Set<CommandHandler> handlers,
+                          Set<ParameterResolver<?>> resolverSet, Injector injector,
+                          HiberniaScheduler scheduler, PermissionChecker permissions) {
+        this.mod = mod;
+        this.scheduler = scheduler;
+        this.permissions = permissions;
         this.handlers = handlers;
         resolverSet.forEach(r -> resolvers.put(r.type(), r));
-        // Built-ins
         registerResolver(new StringResolver());
         registerResolver(new IntegerResolver());
         registerResolver(new LongResolver());
         registerResolver(new BigDecimalResolver());
         registerResolver(new BooleanResolver());
-        registerResolver(new OfflinePlayerResolver());
 
-        this.treeBuilder = new CommandTreeBuilder(plugin, this::resolverFor, this::executeBinding);
-        this.errorRenderer = new ErrorRenderer(plugin, injector);
+        this.treeBuilder = new CommandTreeBuilder(mod, permissions, this::resolverFor, this::executeBinding);
+        this.errorRenderer = new ErrorRenderer(mod, injector, scheduler);
     }
 
-    /**
-     * Optional per-argument Brigadier providers. Bind a map named
-     * {@code hibernia.suggestions} with keys such as {@code firm account transfer <firm> <from>}.
-     * Keys end at the completed argument, regardless of optional tails. Any registered
-     * root spelling applies to all aliases. An empty provider result is authoritative.
-     *
-     * @param providers contextual suggestions for this plugin
-     */
     @Inject(optional = true)
     void configureSuggestions(@com.google.inject.name.Named("hibernia.suggestions")
                               Map<String, SuggestionProvider<CommandSourceStack>> providers) {
@@ -163,69 +100,46 @@ public class CommandManager {
     }
 
     /**
-     * Register all commands discovered from injected CommandHandler instances.
-     *
-     * <p>This method hooks into the Paper lifecycle {@code COMMANDS} event and registers
-     * all built Brigadier root literals returned from classes annotated with {@link Command}.
-     * Handlers are processed in deterministic (class-name) order; a handler that fails
-     * validation is skipped and logged without affecting the others.</p>
+     * Hook the NeoForge command-registration event. The command tree is built when
+     * the server constructs its dispatcher, so handlers only need to be in the
+     * injector before that event fires.
      */
     public void registerAll() {
-        LifecycleEventManager<Plugin> manager = plugin.getLifecycleManager();
-        manager.registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-            final Commands commands = event.registrar();
-
-            Map<String, RootSpec> roots = new LinkedHashMap<>();
-            List<RouteInfo> index = new ArrayList<>();
-
-            // Guice multibinder sets have no stable iteration order; conflict
-            // outcomes must not depend on it.
-            List<CommandHandler> ordered = handlers.stream()
-                    .sorted(Comparator.comparing(h -> h.getClass().getName()))
-                    .toList();
-
-            for (CommandHandler handler : ordered) {
-                try {
-                    registerHandler(roots, index, handler);
-                } catch (Exception e) {
-                    plugin.getLogger().log(Level.SEVERE,
-                            "Skipping command handler " + handler.getClass().getName() + ": " + e.getMessage(), e);
-                }
-            }
-
-            for (RootSpec spec : roots.values()) {
-                // The root is visible to a sender holding *any* of the class-level
-                // permissions registered under it. A handler class without a
-                // class-level @Permission leaves the root visible to everyone;
-                // per-route permissions are still enforced at execution time.
-                if (!spec.openAccess && !spec.classPerms.isEmpty()) {
-                    Set<String> perms = Set.copyOf(spec.classPerms);
-                    spec.builder.requires(src -> perms.stream().anyMatch(p -> src.getSender().hasPermission(p)));
-                }
-                if (spec.description.isEmpty()) {
-                    commands.register(spec.builder.build());
-                } else {
-                    commands.register(spec.builder.build(), spec.description);
-                }
-            }
-
-            this.routeIndex = List.copyOf(index);
-        });
+        NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
     }
 
-    /**
-     * Dispatch attempts after parsing and permission checks, by handler and declared pattern.
-     * Allows a compatibility spelling to be measured without storing user input or identities.
-     * Counts reset with this plugin instance.
-     */
+    private void onRegisterCommands(RegisterCommandsEvent event) {
+        Map<String, RootSpec> roots = new LinkedHashMap<>();
+        List<RouteInfo> index = new ArrayList<>();
+
+        List<CommandHandler> ordered = handlers.stream()
+                .sorted(Comparator.comparing(h -> h.getClass().getName()))
+                .toList();
+
+        for (CommandHandler handler : ordered) {
+            try {
+                registerHandler(roots, index, handler);
+            } catch (Exception e) {
+                mod.logger().log(Level.SEVERE,
+                        "Skipping command handler " + handler.getClass().getName() + ": " + e.getMessage(), e);
+            }
+        }
+
+        for (RootSpec spec : roots.values()) {
+            if (!spec.openAccess && !spec.classPerms.isEmpty()) {
+                Set<String> perms = Set.copyOf(spec.classPerms);
+                spec.builder.requires(src -> perms.stream().anyMatch(p -> permissions.has(src, p)));
+            }
+            event.getDispatcher().register(spec.builder);
+        }
+
+        this.routeIndex = List.copyOf(index);
+    }
+
     public Map<String, Long> routeUsage() {
         return Map.copyOf(routeCounts);
     }
 
-    /**
-     * Metadata for every route registered in the last {@code COMMANDS} lifecycle pass.
-     * Intended for consumers building help output. Empty until commands have registered.
-     */
     public List<RouteInfo> routeIndex() {
         return routeIndex;
     }
@@ -234,7 +148,7 @@ public class CommandManager {
         Class<?> clazz = handler.getClass();
         Command cmdAnn = clazz.getAnnotation(Command.class);
         if (cmdAnn == null) {
-            plugin.getLogger().warning("CommandHandler " + clazz.getName()
+            mod.logger().warning("CommandHandler " + clazz.getName()
                     + " is bound but has no @Command annotation; nothing to register.");
             return;
         }
@@ -247,12 +161,10 @@ public class CommandManager {
                 .sorted(Comparator.comparing(Method::toGenericString))
                 .toList();
         if (routeMethods.isEmpty()) {
-            plugin.getLogger().warning("@Command class " + clazz.getName() + " declares no @Route methods.");
+            mod.logger().warning("@Command class " + clazz.getName() + " declares no @Route methods.");
             return;
         }
 
-        // Phase 1 — bind and validate every route. Throws before anything is
-        // mutated, so a bad handler never half-registers.
         List<RouteBinding> bindings = new ArrayList<>();
         for (Method method : routeMethods) {
             for (Route route : method.getAnnotationsByType(Route.class)) {
@@ -272,9 +184,6 @@ public class CommandManager {
                 spec.description = cmdAnn.description();
             }
 
-            // Phase 2 — conflict-check this handler's routes against everything
-            // already registered under the root (and against each other) before
-            // mutating the shared tree.
             Map<String, String> staged = new LinkedHashMap<>();
             Map<String, ArgKind> stagedKinds = new LinkedHashMap<>();
             for (RouteBinding b : bindings) {
@@ -283,7 +192,6 @@ public class CommandManager {
             spec.routesSeen.putAll(staged);
             spec.argKinds.putAll(stagedKinds);
 
-            // Preserve all spellings in the index, but teach only the first route of each method.
             Set<Method> shown = new HashSet<>();
             for (RouteBinding b : bindings) {
                 treeBuilder.warnOnAmbiguousSiblings(spec, b, rootLabel);
@@ -293,15 +201,15 @@ public class CommandManager {
                     treeBuilder.addSegments(spec.builder, b, 0, classPerm, spec.descendants, cmdAnn.value());
                 }
                 index.add(new RouteInfo(rootLabel, b.rawPattern, b.description, b.permission, b.async, !shown.add(b.method),
-                        sender -> b.visible(sender, classPerm)));
+                        sender -> b.visible(sender, classPerm, permissions)));
             }
         }
     }
 
     private int executeBinding(CommandContext<CommandSourceStack> context, RouteBinding binding) {
-        CommandSender sender = context.getSource().getSender();
+        CommandSourceStack sender = context.getSource();
 
-        if (binding.permission != null && !sender.hasPermission(binding.permission)) {
+        if (binding.permission != null && !permissions.has(sender, binding.permission)) {
             errorRenderer.noPermission(sender);
             return 0;
         }
@@ -317,13 +225,13 @@ public class CommandManager {
                 errorRenderer.handleInvocationFailure(sender, ite.getTargetException(), binding.describe());
             } catch (Exception e) {
                 errorRenderer.internalError(sender);
-                plugin.getLogger().log(Level.SEVERE,
+                mod.logger().log(Level.SEVERE,
                         "Command dispatch failed for " + binding.describe(), e);
             }
         };
 
         if (binding.async) {
-            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, task);
+            scheduler.runAsync(task);
         } else {
             task.run();
         }
@@ -331,7 +239,8 @@ public class CommandManager {
         return 1;
     }
 
-    private Object[] extractArguments(CommandContext<CommandSourceStack> context, RouteBinding binding, CommandSender sender) throws Exception {
+    private Object[] extractArguments(CommandContext<CommandSourceStack> context, RouteBinding binding,
+                                      CommandSourceStack sender) throws Exception {
         List<Object> values = new ArrayList<>();
 
         for (Param param : binding.params) {
@@ -350,7 +259,6 @@ public class CommandManager {
                     try {
                         Object rawValue = context.getArgument(argName, Object.class);
 
-                        // When sanitize is disabled for a String parameter, bypass the resolver
                         if (!param.sanitize && param.type == String.class) {
                             String stringValue = rawValue.toString();
                             if (stringValue.isBlank()) {
@@ -358,10 +266,6 @@ public class CommandManager {
                             }
                             values.add(stringValue);
                         } else {
-                            // resolverFor() handles exact, primitive↔wrapper and
-                            // supertype/interface matches — so handlers can declare
-                            // `boolean flag` as naturally as `Boolean flag`, and a
-                            // resolver bound for a supertype services its subtypes.
                             @SuppressWarnings("unchecked")
                             ParameterResolver<Object> resolver = (ParameterResolver<Object>) resolverFor(param.type);
 
@@ -371,8 +275,6 @@ public class CommandManager {
                                         .orElseThrow(() -> new IllegalArgumentException("Invalid " + param.name + ": " + stringValue)));
                             } else if (param.type == Integer.class || param.type == int.class
                                     || param.type == Long.class || param.type == long.class) {
-                                // Brigadier's Integer/Long arg types deliver the
-                                // already-typed value; pass through.
                                 values.add(rawValue);
                             } else {
                                 values.add(rawValue.toString());
@@ -400,14 +302,6 @@ public class CommandManager {
         resolvers.putIfAbsent(r.type(), r);
     }
 
-    /**
-     * Find the resolver servicing {@code type}, or {@code null} when none is
-     * registered. Resolution order: exact class, then primitive↔wrapper, then the
-     * nearest registered supertype/interface (so a resolver bound for an interface
-     * {@code Account} also services a {@code PersonalAccount} parameter). The
-     * result — including a miss — is memoised, since the registry is fixed after
-     * construction.
-     */
     private ParameterResolver<?> resolverFor(Class<?> type) {
         ParameterResolver<?> cached = resolverCache.computeIfAbsent(type, this::computeResolver);
         return cached == NO_RESOLVER ? null : cached;
@@ -423,8 +317,6 @@ public class CommandManager {
             if (wrapped != null) return wrapped;
         }
 
-        // Nearest assignable supertype/interface: among resolvers whose key is a
-        // supertype of `type`, prefer the most specific (lowest in the hierarchy).
         ParameterResolver<?> best = null;
         Class<?> bestKey = null;
         for (Map.Entry<Class<?>, ParameterResolver<?>> entry : resolvers.entrySet()) {
@@ -437,30 +329,20 @@ public class CommandManager {
         return best != null ? best : NO_RESOLVER;
     }
 
-    /**
-     * Convert an optional arg's default (a raw String from the annotation)
-     * to the parameter's declared type, the same way a live argument is resolved.
-     *
-     * <p>The sentinel {@link OptionalArg#SENDER} injects the command sender when
-     * the parameter type allows it (e.g. {@code OfflinePlayer} defaulting to the
-     * executing player). An empty default yields {@code null} for non-String
-     * reference types — primitives with an empty default are rejected at
-     * registration time.</p>
-     */
     @SuppressWarnings("unchecked")
-    private Object resolveDefault(Param param, CommandSender sender) throws Exception {
+    private Object resolveDefault(Param param, CommandSourceStack sender) throws Exception {
         Class<?> type = param.type;
         String defaultValue = param.defaultValue == null ? null : param.defaultValue.toString();
 
         if (OptionalArg.SENDER.equals(defaultValue)) {
-            if (type.isInstance(sender)) return type.cast(sender);
+            if (RouteBinding.senderTypeMatches(type, sender)) {
+                return type.isInstance(sender) ? type.cast(sender) : sender.getPlayer();
+            }
             throw new IllegalArgumentException(
                     "This command can only default to the sender when run by a " + type.getSimpleName()
                             + "; specify <" + param.name + "> explicitly");
         }
         if (defaultValue == null || (defaultValue.isEmpty() && type != String.class)) {
-            // "No default": the handler receives null. Primitives were rejected
-            // at bind time, so null is always assignable here.
             return type == String.class ? defaultValue : null;
         }
         if (type == String.class) {
@@ -472,15 +354,12 @@ public class CommandManager {
             return resolver.resolve(defaultValue, sender).orElseThrow(() ->
                     new IllegalArgumentException("Invalid default for " + param.name + ": " + defaultValue));
         }
-        // No resolver registered for this type (Brigadier supplies Integer/Long
-        // typed for live args); parse the default to match the declared type.
         try {
             if (type == Integer.class || type == int.class) return Integer.parseInt(defaultValue);
             if (type == Long.class || type == long.class)   return Long.parseLong(defaultValue);
             if (type == Double.class || type == double.class) return Double.parseDouble(defaultValue);
             if (type == Boolean.class || type == boolean.class) return Boolean.parseBoolean(defaultValue);
         } catch (NumberFormatException ignored) {
-            // fall through to the raw string
         }
         return defaultValue;
     }
@@ -498,14 +377,18 @@ public class CommandManager {
         return null;
     }
 
-    private Object injectSender(Class<?> type, CommandSender sender) {
-        if (type.isInstance(sender)) return type.cast(sender);
+    private Object injectSender(Class<?> type, CommandSourceStack sender) {
+        if (type.isInstance(sender)) {
+            return type.cast(sender);
+        }
+        if (type == ServerPlayer.class || type.isAssignableFrom(ServerPlayer.class)) {
+            ServerPlayer player = sender.getPlayer();
+            if (player != null) {
+                return player;
+            }
+        }
         throw new IllegalArgumentException("Sender must be " + type.getSimpleName());
     }
-
-    // ── thin delegators retained for the reflection-based commander test suite ──────
-    // The real logic lives in RouteBinder / CommandTreeBuilder / ErrorRenderer; these
-    // keep the historical private surface so the per-phase tests still exercise it.
 
     private RouteBinding bindRoute(Object instance, Method m, Route r, String classPerm) {
         return routeBinder.bind(instance, m, r, classPerm);
@@ -528,7 +411,7 @@ public class CommandManager {
         return treeBuilder.createArgumentSuggestionProvider(param);
     }
 
-    private void safeMsg(CommandSender sender, Component msg) {
+    private void safeMsg(CommandSourceStack sender, Component msg) {
         errorRenderer.safeMsg(sender, msg);
     }
 }

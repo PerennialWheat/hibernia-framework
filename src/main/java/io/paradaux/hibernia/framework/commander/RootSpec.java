@@ -1,15 +1,14 @@
 package io.paradaux.hibernia.framework.commander;
 
-import io.papermc.paper.command.brigadier.CommandSourceStack;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import net.minecraft.commands.CommandSourceStack;
 
-import org.bukkit.command.CommandSender;
-import java.util.List;
-import java.util.function.Predicate;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** Per-root registration state, shared by every handler contributing to the root. */
 final class RootSpec {
@@ -18,7 +17,7 @@ final class RootSpec {
     final Map<String, String> routesSeen = new HashMap<>();
     final Map<String, ArgKind> argKinds = new HashMap<>();
     final Map<String, String> argChildAt = new HashMap<>();
-    final Map<String, List<Predicate<CommandSender>>> descendants = new HashMap<>();
+    final Map<String, List<Predicate<CommandSourceStack>>> descendants = new HashMap<>();
     boolean openAccess;
     String description = "";
 

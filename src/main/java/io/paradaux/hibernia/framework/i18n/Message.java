@@ -3,6 +3,9 @@ package io.paradaux.hibernia.framework.i18n;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import io.paradaux.hibernia.framework.models.HiberniaPlayer;
+import io.paradaux.hibernia.framework.platform.HiberniaMod;
+import io.paradaux.hibernia.framework.platform.HiberniaScheduler;
+import io.paradaux.hibernia.framework.platform.MinecraftText;
 import lombok.extern.slf4j.Slf4j;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.ComponentLike;
@@ -10,11 +13,10 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
-import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
-import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
-import org.bukkit.plugin.java.JavaPlugin;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 import java.io.File;
 import java.io.InputStreamReader;
@@ -70,34 +72,20 @@ public final class Message {
     private static final String RBR = "\u0000_RBR_";
     private static final int MAX_EXPANSION_DEPTH = 8;
 
-    private final JavaPlugin plugin;
+    private final HiberniaMod mod;
+    private final HiberniaScheduler scheduler;
     private final MiniMessage mm = MiniMessage.miniMessage();
 
     private volatile Locale defaultLocale = Locale.ROOT;                 // base bundle
     private volatile Map<Locale, Bundle> bundles = Map.of(Locale.ROOT, Bundle.empty());
     private final Map<Locale, List<Bundle>> chainCache = new java.util.concurrent.ConcurrentHashMap<>();
-    private volatile PapiSupport papi = PapiSupport.NONE;
 
     @Inject
-    public Message(JavaPlugin plugin) {
-        this.plugin = Objects.requireNonNull(plugin);
+    public Message(HiberniaMod mod, HiberniaScheduler scheduler) {
+        this.mod = Objects.requireNonNull(mod);
+        this.scheduler = Objects.requireNonNull(scheduler);
         ensureDefaultFile();
         reload();
-    }
-
-    /**
-     * Optional Guice injection point for the PlaceholderAPI bridge — bound by {@code HiberniaModule}.
-     * Absent binding leaves {@link PapiSupport#NONE} (no {@code %token%} resolution).
-     */
-    @Inject(optional = true)
-    void setPapiSupport(PapiSupport papi) {
-        this.papi = Objects.requireNonNull(papi, "papi");
-    }
-
-    /** Manually set the PlaceholderAPI bridge (e.g. in tests or hand-wired plugins). */
-    public Message placeholders(PapiSupport papi) {
-        this.papi = Objects.requireNonNull(papi, "papi");
-        return this;
     }
 
     /**
@@ -121,7 +109,7 @@ public final class Message {
     }
 
     /** Whether any bundle in {@code sender}'s locale chain defines {@code key}. */
-    public boolean has(CommandSender sender, String key) {
+    public boolean has(CommandSourceStack sender, String key) {
         return findRaw(localeOf(sender), key) != null;
     }
 
@@ -183,7 +171,7 @@ public final class Message {
      * paths, where a player context is available.)
      */
     public Component component(Locale locale, String key, Map<String, ?> values) {
-        return build(locale, null, key, null, values);
+        return build(locale, key, null, values);
     }
 
     /**
@@ -200,37 +188,34 @@ public final class Message {
         return componentOr(defaultLocale, key, fallbackPattern, values);
     }
 
-    /** {@link #componentOr(Locale, String, String, Map)} using the sender's locale and PlaceholderAPI context. */
-    public Component componentOr(CommandSender sender, String key, String fallbackPattern, Map<String, ?> values) {
-        return build(localeOf(sender), papiPlayer(sender), key, fallbackPattern, values);
+    /** {@link #componentOr(Locale, String, String, Map)} using the sender's locale. */
+    public Component componentOr(CommandSourceStack sender, String key, String fallbackPattern, Map<String, ?> values) {
+        return build(localeOf(sender), key, fallbackPattern, values);
     }
 
     public Component componentOr(Locale locale, String key, String fallbackPattern, Map<String, ?> values) {
-        return build(locale, null, key, fallbackPattern, values);
+        return build(locale, key, fallbackPattern, values);
     }
 
     /**
      * Core render: resolve the pattern for {@code locale} (falling back to {@code fallbackPattern}, then
-     * the key itself), and build the component with the placeholder resolvers and the PlaceholderAPI
-     * context {@code papiPlayer} ({@code null} when there is no player).
+     * the key itself), and build the component with the placeholder resolvers.
      */
-    private Component build(Locale locale, OfflinePlayer papiPlayer, String key, String fallbackPattern,
-                           Map<String, ?> values) {
+    private Component build(Locale locale, String key, String fallbackPattern, Map<String, ?> values) {
         String pattern = findRaw(locale, key);
         if (pattern == null) pattern = fallbackPattern != null ? fallbackPattern : key;
-        return new ResolverRender(locale, papiPlayer, namespaceOf(key), values).render(pattern);
-    }
-
-    private static OfflinePlayer papiPlayer(CommandSender sender) {
-        // Player extends OfflinePlayer; console/command-block senders carry no PlaceholderAPI context.
-        return sender instanceof OfflinePlayer offlinePlayer ? offlinePlayer : null;
+        return new ResolverRender(locale, namespaceOf(key), values).render(pattern);
     }
 
     // ── sending ───────────────────────────────────────────────────────────────────
 
     /** Send {@code key} to a sender, rendered in their client locale (or the default for non-players). */
-    public void send(CommandSender to, String key, Object... kvPairs) {
-        to.sendMessage(build(localeOf(to), papiPlayer(to), key, null, kvToMap(kvPairs)));
+    public void send(CommandSourceStack to, String key, Object... kvPairs) {
+        deliver(to, build(localeOf(to), key, null, kvToMap(kvPairs)));
+    }
+
+    public void send(ServerPlayer to, String key, Object... kvPairs) {
+        deliver(to, build(localeOf(to), key, null, kvToMap(kvPairs)));
     }
 
     public void send(HiberniaPlayer to, String key, Object... kvPairs) {
@@ -238,32 +223,66 @@ public final class Message {
     }
 
     public void send(UUID to, String key, Object... kvPairs) {
-        Player player = Bukkit.getPlayer(to);
+        if (!scheduler.isMainThread()) {
+            scheduler.runSync(() -> send(to, key, kvPairs));
+            return;
+        }
+        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        ServerPlayer player = server == null ? null : server.getPlayerList().getPlayer(to);
         if (player != null) {
             send(player, key, kvPairs);
         }
     }
 
-    /** Send to many recipients; each is rendered in their own locale and PlaceholderAPI context. */
-    public void send(Collection<? extends CommandSender> recipients, String key, Object... kvPairs) {
+    /** Send to many recipients; each is rendered in their own locale. */
+    public void send(Collection<? extends CommandSourceStack> recipients, String key, Object... kvPairs) {
         Map<String, Object> values = kvToMap(kvPairs);
-        for (CommandSender s : recipients) {
-            s.sendMessage(build(localeOf(s), papiPlayer(s), key, null, values));
+        for (CommandSourceStack s : recipients) {
+            deliver(s, build(localeOf(s), key, null, values));
         }
     }
 
-    /** Broadcast to all online players (each in their own locale and PlaceholderAPI context) and the console. */
+    /** Broadcast to all online players (each in their own locale) and the console. */
     public void broadcast(String key, Object... kvPairs) {
-        Map<String, Object> values = kvToMap(kvPairs);
-        for (Player p : Bukkit.getOnlinePlayers()) {
-            p.sendMessage(build(localeOf(p), p, key, null, values));
+        if (!scheduler.isMainThread()) {
+            scheduler.runSync(() -> broadcast(key, kvPairs));
+            return;
         }
-        Bukkit.getConsoleSender().sendMessage(build(defaultLocale, null, key, null, values));
+        Map<String, Object> values = kvToMap(kvPairs);
+        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        if (server == null) {
+            return;
+        }
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            deliver(p, build(localeOf(p), key, null, values));
+        }
+        server.sendSystemMessage(MinecraftText.toMinecraft(build(defaultLocale, key, null, values)));
     }
 
-    private Locale localeOf(CommandSender sender) {
-        if (sender instanceof Player player) {
-            Locale locale = player.locale();
+    private void deliver(CommandSourceStack to, Component message) {
+        if (scheduler.isMainThread()) {
+            MinecraftText.sendNow(to, message);
+        } else {
+            scheduler.runSync(() -> MinecraftText.sendNow(to, message));
+        }
+    }
+
+    private void deliver(ServerPlayer to, Component message) {
+        if (scheduler.isMainThread()) {
+            MinecraftText.sendNow(to, message);
+        } else {
+            scheduler.runSync(() -> {
+                if (!to.hasDisconnected()) {
+                    MinecraftText.sendNow(to, message);
+                }
+            });
+        }
+    }
+
+    private Locale localeOf(CommandSourceStack sender) {
+        ServerPlayer player = sender.getPlayer();
+        if (player != null) {
+            Locale locale = MinecraftText.localeOf(player);
             if (locale != null) {
                 return locale;
             }
@@ -271,25 +290,25 @@ public final class Message {
         return defaultLocale;
     }
 
+    private Locale localeOf(ServerPlayer player) {
+        Locale locale = MinecraftText.localeOf(player);
+        return locale != null ? locale : defaultLocale;
+    }
+
     // ── loading ───────────────────────────────────────────────────────────────────
 
     private void ensureDefaultFile() {
-        File dir = plugin.getDataFolder();
+        File dir = mod.dataDirectory().toFile();
         if (!dir.exists() && !dir.mkdirs()) {
-            throw new IllegalStateException("Could not create plugin data folder: " + dir);
+            throw new IllegalStateException("Could not create mod data folder: " + dir);
         }
-
-        // Only write the bundled default when the operator has no base file yet — saveResource(…, true)
-        // would overwrite operator-edited messages on every boot. replace=false is belt-and-suspenders.
-        if (!new File(dir, BASE_FILE).exists()) {
-            plugin.saveResource(BASE_FILE, false);
-        }
+        mod.saveResourceIfAbsent(BASE_FILE);
     }
 
     /** Re-scan the data folder and reload every {@code messages*.properties} bundle from disk. */
     public synchronized void reload() {
         Map<Locale, Bundle> loaded = new HashMap<>();
-        File dir = plugin.getDataFolder();
+        File dir = mod.dataDirectory().toFile();
         File[] files = dir.listFiles((d, name) -> BUNDLE_FILE.matcher(name).matches());
         if (files != null) {
             for (File f : files) {
@@ -477,15 +496,13 @@ public final class Message {
      */
     private final class ResolverRender {
         private final List<Bundle> chain;
-        private final OfflinePlayer papiPlayer;
         private final String ns;
         private final Map<String, ?> values;
         private final Map<String, String> nameToTag = new HashMap<>();
         private final List<TagResolver> resolvers = new ArrayList<>();
 
-        ResolverRender(Locale locale, OfflinePlayer papiPlayer, String ns, Map<String, ?> values) {
+        ResolverRender(Locale locale, String ns, Map<String, ?> values) {
             this.chain = chainFor(locale);
-            this.papiPlayer = papiPlayer;
             this.ns = ns;
             this.values = values == null ? Map.of() : values;
         }
@@ -503,9 +520,6 @@ public final class Message {
 
         /** Replace each known {@code {name}} with its generated {@code <tag>}; leave unknowns literal. */
         private String convert(String text) {
-            // Resolve %papi% tokens in operator-authored text (pattern + palette + Rich) — never in the
-            // inert caller values, which bypass convert() and are inserted as escaped literals.
-            text = papi.resolve(papiPlayer, text);
             text = text.replace("{{", LBR).replace("}}", RBR);
             Matcher m = PLACEHOLDER.matcher(text);
             StringBuilder sb = new StringBuilder(text.length() + 16);

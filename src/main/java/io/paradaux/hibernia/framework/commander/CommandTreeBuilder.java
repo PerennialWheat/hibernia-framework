@@ -7,39 +7,37 @@ import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
-import io.papermc.paper.command.brigadier.CommandSourceStack;
-import io.papermc.paper.command.brigadier.Commands;
 import io.paradaux.hibernia.framework.commander.arguments.BigDecimalArgumentType;
 import io.paradaux.hibernia.framework.commander.spi.ParameterResolver;
-import org.bukkit.command.CommandSender;
-import org.bukkit.plugin.java.JavaPlugin;
+import io.paradaux.hibernia.framework.platform.HiberniaMod;
+import io.paradaux.hibernia.framework.platform.PermissionChecker;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.Objects;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
- * Builds the Brigadier command tree for a route and enforces the registration-time
- * conflict guarantees: two routes may not execute at the same path, and a shared
- * argument node may not be declared as two different Brigadier types. Pure
- * tree-construction concerns, extracted from {@link CommandManager}.
+ * Builds the Brigadier command tree for a route and enforces registration-time
+ * conflict guarantees.
  */
 final class CommandTreeBuilder {
 
-    /** Executes a bound route at dispatch time; wired back to {@code CommandManager#executeBinding}. */
     @FunctionalInterface
     interface BindingExecutor {
         int execute(CommandContext<CommandSourceStack> context, RouteBinding binding);
     }
 
-    private final JavaPlugin plugin;
+    private final HiberniaMod mod;
+    private final PermissionChecker permissions;
     private final Function<Class<?>, ParameterResolver<?>> resolverLookup;
     private final BindingExecutor executor;
     private Map<String, SuggestionProvider<CommandSourceStack>> providers = Map.of();
@@ -48,17 +46,15 @@ final class CommandTreeBuilder {
         this.providers = Map.copyOf(providers);
     }
 
-    CommandTreeBuilder(JavaPlugin plugin, Function<Class<?>, ParameterResolver<?>> resolverLookup,
+    CommandTreeBuilder(HiberniaMod mod, PermissionChecker permissions,
+                       Function<Class<?>, ParameterResolver<?>> resolverLookup,
                        BindingExecutor executor) {
-        this.plugin = plugin;
+        this.mod = mod;
+        this.permissions = permissions;
         this.resolverLookup = resolverLookup;
         this.executor = executor;
     }
 
-    /**
-     * Every path at which a binding is executable: its full path, plus each
-     * truncation produced by omitting trailing optional segments.
-     */
     private List<String> executablePathKeys(RouteBinding binding) {
         List<String> keys = new ArrayList<>();
         keys.add(pathKey(binding.path, binding.path.size()));
@@ -89,9 +85,6 @@ final class CommandTreeBuilder {
             }
             staged.put(key, where);
         }
-        // Same-named argument nodes merge in Brigadier; if their argument types
-        // differ, the first type silently wins at parse time and the other
-        // binding receives garbage. Refuse to register that.
         for (int i = 0; i < binding.path.size(); i++) {
             Segment seg = binding.path.get(i);
             if (seg.literal()) continue;
@@ -115,7 +108,7 @@ final class CommandTreeBuilder {
             String parentKey = pathKey(binding.path, i);
             String existing = spec.argChildAt.putIfAbsent(parentKey, seg.token());
             if (existing != null && !existing.equals(seg.token())) {
-                plugin.getLogger().warning("Ambiguous routes under /" + rootLabel + ": arguments <" + existing
+                mod.logger().warning("Ambiguous routes under /" + rootLabel + ": arguments <" + existing
                         + "> and <" + seg.token() + "> are siblings at '"
                         + (parentKey.isEmpty() ? "(root)" : parentKey)
                         + "'. Brigadier will parse input with whichever registered first.");
@@ -129,7 +122,7 @@ final class CommandTreeBuilder {
     }
 
     void addSegments(ArgumentBuilder<CommandSourceStack, ?> parent, RouteBinding binding, int depth,
-                     String classPerm, Map<String, List<Predicate<CommandSender>>> descendants, String[] roots) {
+                     String classPerm, Map<String, List<Predicate<CommandSourceStack>>> descendants, String[] roots) {
         if (depth >= binding.path.size()) {
             parent.executes(ctx -> executor.execute(ctx, binding));
             return;
@@ -137,24 +130,19 @@ final class CommandTreeBuilder {
 
         Segment segment = binding.path.get(depth);
 
-        // An optional tail means the command is also executable without it;
-        // conflict checks have already guaranteed this executes slot is ours.
         if (segment.optionalArg() && parent.getCommand() == null) {
             parent.executes(ctx -> executor.execute(ctx, binding));
         }
 
-        // Brigadier retains the first node when paths merge. Share the complete
-        // set of viable descendants so registration order cannot hide a sibling.
-        List<Predicate<CommandSender>> routes = descendants.computeIfAbsent(pathKey(binding.path, depth + 1),
-                ignored -> new ArrayList<>());
-        routes.add(sender -> binding.visible(sender, classPerm));
-        Predicate<CommandSourceStack> visible = src -> routes.stream().anyMatch(r -> r.test(src.getSender()));
+        List<Predicate<CommandSourceStack>> routes = descendants.computeIfAbsent(
+                pathKey(binding.path, depth + 1), ignored -> new ArrayList<>());
+        routes.add(sender -> binding.visible(sender, classPerm, permissions));
+        Predicate<CommandSourceStack> visible = src -> routes.stream().anyMatch(r -> r.test(src));
 
         ArgumentBuilder<CommandSourceStack, ?> child;
         if (segment.literal()) {
             child = Commands.literal(segment.token());
         } else {
-            // Validated non-null at bind time.
             Param param = RouteBinder.findParamByName(binding.params, segment.token());
             RequiredArgumentBuilder<CommandSourceStack, ?> argBuilder =
                     createArgumentBuilder(segment.token(), param);
@@ -203,7 +191,7 @@ final class CommandTreeBuilder {
 
     SuggestionProvider<CommandSourceStack> createArgumentSuggestionProvider(Param param) {
         return (context, builder) -> {
-            CommandSender sender = context.getSource().getSender();
+            CommandSourceStack sender = context.getSource();
             String input = builder.getRemaining();
 
             @SuppressWarnings("unchecked")

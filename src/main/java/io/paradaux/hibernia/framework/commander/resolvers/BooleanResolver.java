@@ -1,7 +1,7 @@
 package io.paradaux.hibernia.framework.commander.resolvers;
 
 import io.paradaux.hibernia.framework.commander.spi.ParameterResolver;
-import org.bukkit.command.CommandSender;
+import net.minecraft.commands.CommandSourceStack;
 
 import java.util.List;
 import java.util.Locale;
@@ -15,7 +15,7 @@ import java.util.Optional;
  * {@code off}. Other inputs return {@link Optional#empty()}.
  *
  * <p>Tab completion deliberately surfaces only {@code true} / {@code false}
- * — the canonical pair — to avoid steering users toward shorthand that
+ * â€” the canonical pair â€” to avoid steering users toward shorthand that
  * isn't easy to skim in a chat command.
  */
 public class BooleanResolver implements ParameterResolver<Boolean> {
@@ -28,7 +28,7 @@ public class BooleanResolver implements ParameterResolver<Boolean> {
     }
 
     @Override
-    public Optional<Boolean> resolve(String token, CommandSender sender) {
+    public Optional<Boolean> resolve(String token, CommandSourceStack sender) {
         if (token == null) return Optional.empty();
         switch (token.toLowerCase(Locale.ROOT).trim()) {
             case "true":
@@ -49,7 +49,7 @@ public class BooleanResolver implements ParameterResolver<Boolean> {
     }
 
     @Override
-    public List<String> suggestions(String prefix, CommandSender sender) {
+    public List<String> suggestions(String prefix, CommandSourceStack sender) {
         if (prefix == null || prefix.isEmpty()) return SUGGESTIONS;
         String p = prefix.toLowerCase(Locale.ROOT);
         return SUGGESTIONS.stream().filter(s -> s.startsWith(p)).toList();

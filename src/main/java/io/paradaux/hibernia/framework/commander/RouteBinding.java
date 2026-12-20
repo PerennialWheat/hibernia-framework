@@ -1,15 +1,16 @@
 package io.paradaux.hibernia.framework.commander;
 
 import io.paradaux.hibernia.framework.commander.annotations.Async;
+import io.paradaux.hibernia.framework.platform.PermissionChecker;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.level.ServerPlayer;
 
 import java.lang.reflect.Method;
 import java.util.List;
 
 /**
  * A validated binding of a handler method to a route: its parsed path, bound
- * parameters, effective permission, description and async flag. Package-private with
- * package-visible fields so the orchestrator, tree-builder and extractor read it
- * directly.
+ * parameters, effective permission, description and async flag.
  */
 class RouteBinding {
     final Object instance;
@@ -34,10 +35,18 @@ class RouteBinding {
         this.async = method.isAnnotationPresent(Async.class);
     }
 
-    boolean visible(org.bukkit.command.CommandSender sender, String classPermission) {
-        return (classPermission == null || sender.hasPermission(classPermission))
-                && (permission == null || sender.hasPermission(permission))
-                && params.stream().noneMatch(p -> p.sender && !p.type.isInstance(sender))
+    static boolean senderTypeMatches(Class<?> type, CommandSourceStack sender) {
+        if (type.isInstance(sender)) {
+            return true;
+        }
+        return (type == ServerPlayer.class || type.isAssignableFrom(ServerPlayer.class))
+                && sender.getPlayer() != null;
+    }
+
+    boolean visible(CommandSourceStack sender, String classPermission, PermissionChecker permissions) {
+        return (classPermission == null || permissions.has(sender, classPermission))
+                && (permission == null || permissions.has(sender, permission))
+                && params.stream().noneMatch(p -> p.sender && !senderTypeMatches(p.type, sender))
                 && (!(instance instanceof io.paradaux.hibernia.framework.commander.spi.RouteVisibility guard)
                     || guard.visible(sender, rawPattern));
     }

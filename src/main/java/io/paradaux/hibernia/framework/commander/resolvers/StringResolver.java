@@ -2,7 +2,7 @@ package io.paradaux.hibernia.framework.commander.resolvers;
 
 import io.paradaux.hibernia.framework.commander.spi.ParameterResolver;
 import io.paradaux.hibernia.framework.utils.StringUtils;
-import org.bukkit.command.CommandSender;
+import net.minecraft.commands.CommandSourceStack;
 
 import java.util.Optional;
 
@@ -13,7 +13,7 @@ public class StringResolver implements ParameterResolver<String> {
     }
 
     @Override
-    public Optional<String> resolve(String token, CommandSender sender) {
+    public Optional<String> resolve(String token, CommandSourceStack sender) {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }

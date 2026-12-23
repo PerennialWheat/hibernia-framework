@@ -7,7 +7,6 @@ import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
-import io.paradaux.hibernia.framework.commander.arguments.BigDecimalArgumentType;
 import io.paradaux.hibernia.framework.commander.spi.ParameterResolver;
 import io.paradaux.hibernia.framework.platform.HiberniaMod;
 import io.paradaux.hibernia.framework.platform.PermissionChecker;
@@ -175,7 +174,9 @@ final class CommandTreeBuilder {
         } else if (param.greedy) {
             return Commands.argument(name, StringArgumentType.greedyString());
         } else if (param.type == BigDecimal.class) {
-            return Commands.argument(name, BigDecimalArgumentType.bigDecimal());
+            // A plain word keeps the command tree serializable to vanilla clients; BigDecimalResolver
+            // still does the amount parsing and friendly validation on the server.
+            return Commands.argument(name, StringArgumentType.word());
         } else {
             return Commands.argument(name, StringArgumentType.word());
         }

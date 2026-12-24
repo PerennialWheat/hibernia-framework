@@ -67,7 +67,7 @@ public final class HiberniaMod {
         if (Files.exists(target)) {
             return;
         }
-        try (InputStream in = classLoader.getResourceAsStream(fileName)) {
+        try (InputStream in = openBundledResource(fileName)) {
             if (in == null) {
                 throw new IllegalStateException("Bundled resource not found: " + fileName);
             }
@@ -76,5 +76,28 @@ public final class HiberniaMod {
         } catch (IOException e) {
             throw new UncheckedIOException("Could not write " + target, e);
         }
+    }
+
+    /**
+     * Resolve a resource from this mod's own jar. Multiple mods ship root-level
+     * {@code config.yml}/{@code messages.properties}; the shared transforming classloader
+     * would otherwise return whichever mod happens to be first on the classpath.
+     */
+    private InputStream openBundledResource(String fileName) throws IOException {
+        try {
+            var modList = net.neoforged.fml.ModList.get();
+            if (modList != null) {
+                var modFile = modList.getModFileById(modId);
+                if (modFile != null) {
+                    Path bundled = modFile.getFile().findResource(fileName);
+                    if (bundled != null && Files.exists(bundled)) {
+                        return Files.newInputStream(bundled);
+                    }
+                }
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Fall back to the classloader outside a NeoForge runtime.
+        }
+        return classLoader.getResourceAsStream(fileName);
     }
 }

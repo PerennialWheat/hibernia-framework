@@ -308,6 +308,17 @@ public final class Message {
     /** Re-scan the data folder and reload every {@code messages*.properties} bundle from disk. */
     public synchronized void reload() {
         Map<Locale, Bundle> loaded = new HashMap<>();
+        // Keep local overrides, including deliberately empty values. New keys become
+        // available after an upgrade without rewriting the administrator's files.
+        Properties defaults = new Properties();
+        try (var stream = mod.openBundledResource(BASE_FILE)) {
+            if (stream != null) {
+                defaults.load(new InputStreamReader(stream, StandardCharsets.UTF_8));
+                loaded.put(Locale.ROOT, Bundle.of(defaults));
+            }
+        } catch (Exception e) {
+            log.error("Failed to load bundled {}: {}", BASE_FILE, e.getMessage());
+        }
         File dir = mod.dataDirectory().toFile();
         File[] files = dir.listFiles((d, name) -> BUNDLE_FILE.matcher(name).matches());
         if (files != null) {
@@ -316,6 +327,7 @@ public final class Message {
                 if (!m.matches()) continue;
                 Locale locale = localeFromMatch(m);
                 Properties props = new Properties();
+                if (locale.equals(Locale.ROOT)) props.putAll(defaults);
                 try (var reader = new InputStreamReader(Files.newInputStream(f.toPath()), StandardCharsets.UTF_8)) {
                     props.load(reader);
                     loaded.put(locale, Bundle.of(props));

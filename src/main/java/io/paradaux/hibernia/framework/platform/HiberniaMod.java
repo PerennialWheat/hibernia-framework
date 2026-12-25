@@ -83,7 +83,7 @@ public final class HiberniaMod {
      * {@code config.yml}/{@code messages.properties}; the shared transforming classloader
      * would otherwise return whichever mod happens to be first on the classpath.
      */
-    private InputStream openBundledResource(String fileName) throws IOException {
+    public InputStream openBundledResource(String fileName) throws IOException {
         try {
             var modList = net.neoforged.fml.ModList.get();
             if (modList != null) {

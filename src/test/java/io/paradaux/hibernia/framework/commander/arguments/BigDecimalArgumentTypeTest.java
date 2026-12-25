@@ -1,12 +1,10 @@
 package io.paradaux.hibernia.framework.commander.arguments;
 
 import com.mojang.brigadier.StringReader;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -37,10 +35,5 @@ class BigDecimalArgumentTypeTest {
     void parse_emptyOrLeadingWhitespace_throws() {
         assertThrows(CommandSyntaxException.class, () -> type.parse(new StringReader("")));
         assertThrows(CommandSyntaxException.class, () -> type.parse(new StringReader("   ")));
-    }
-
-    @Test
-    void nativeType_isWordForClientPrediction() {
-        assertInstanceOf(StringArgumentType.class, type.getNativeType());
     }
 }

@@ -1,7 +1,11 @@
 package io.paradaux.hibernia.framework.upgrade;
 
-import org.bukkit.configuration.file.YamlConfiguration;
+import io.paradaux.hibernia.framework.configurator.YamlConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * paths during the comment pass.
  */
 class YamlDefaultsMergerEdgeTest {
+
+    @TempDir Path dir;
 
     @Test
     void carriesBlockAndInlineCommentsForNewKey() throws Exception {
@@ -22,9 +28,7 @@ class YamlDefaultsMergerEdgeTest {
         assertTrue(merged.contains("block comment"), merged);
         assertTrue(merged.contains("inline comment"), merged);
 
-        YamlConfiguration c = new YamlConfiguration();
-        c.options().parseComments(true);
-        c.loadFromString(merged);
+        YamlConfig c = YamlConfig.load(Files.writeString(dir.resolve("config.yml"), merged));
         assertEquals(1, c.getInt("a"), "operator value preserved");
         assertEquals(2, c.getInt("b"), "new key added with its comments");
     }

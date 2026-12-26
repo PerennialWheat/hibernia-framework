@@ -1,7 +1,7 @@
 package io.paradaux.hibernia.framework.upgrade;
 
+import io.paradaux.hibernia.framework.platform.HiberniaMod;
 import lombok.extern.slf4j.Slf4j;
-import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.io.IOException;
@@ -9,6 +9,8 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.UUID;
 
 /**
  * Reconciles an operator's on-disk {@code config.yml} and {@code messages.properties}
@@ -20,13 +22,13 @@ import java.nio.file.Path;
  * disk lacks, and never touching existing operator values or operator-added keys
  * (see {@link PropertiesDefaultsMerger} / {@link YamlDefaultsMerger}).</p>
  *
- * <p><strong>Ordering.</strong> {@link #reconcile(JavaPlugin)} must run in the
+ * <p><strong>Ordering.</strong> {@link #reconcile(HiberniaMod)} must run in the
  * framework bootstrap <em>before</em> {@code Message} and {@code ConfigurationLoader}
  * read their files, so they load the freshly merged content. {@code HiberniaModule}
  * invokes it first thing in its constructor.</p>
  *
  * <p><strong>Version gate.</strong> The reconcile is additive and idempotent, so it
- * could safely run every boot; it is gated on a change of the plugin version (recorded
+ * could safely run every boot; it is gated on a change of version or bundled content (recorded
  * in {@code .hibernia-version} in the data folder) purely to avoid needless rewrites
  * and to give a clean "an upgrade happened" signal. A key the operator deliberately
  * deleted will reappear on the next upgrade — that matches the "fill in missing
@@ -41,25 +43,24 @@ public final class DefaultsReconciler {
     }
 
     /** Run the version-gated reconcile for {@code plugin}. Never throws — failures are logged. */
-    public static void reconcile(JavaPlugin plugin) {
-        File dataFolder = plugin.getDataFolder();
-        if (dataFolder == null) {
-            return;
-        }
-        String current = versionOf(plugin);
-        String recorded = readRecordedVersion(dataFolder);
-        if (current != null && current.equals(recorded)) {
-            return; // already reconciled for this version
-        }
-
+    public static void reconcile(HiberniaMod plugin) {
+        File dataFolder = plugin.dataDirectory().toFile();
         try {
-            reconcileFile(dataFolder, "messages.properties", resource(plugin, "messages.properties"), Kind.PROPERTIES);
-            reconcileFile(dataFolder, "config.yml", resource(plugin, "config.yml"), Kind.YAML);
+            String messages = resource(plugin, "messages.properties");
+            String config = resource(plugin, "config.yml");
+            // NeoForge builds may ship different defaults under the same mod version.
+            String current = plugin.version() + ":" + UUID.nameUUIDFromBytes(
+                    (messages + "\0" + config).getBytes(StandardCharsets.UTF_8));
+            if (current.equals(readRecordedVersion(dataFolder))) {
+                return;
+            }
+            reconcileFile(dataFolder, "messages.properties", messages, Kind.PROPERTIES);
+            reconcileFile(dataFolder, "config.yml", config, Kind.YAML);
+            writeRecordedVersion(dataFolder, current);
         } catch (Exception e) {
-            log.warn("Defaults reconciliation failed: {}", e.getMessage());
+            // Avoid logging YAML excerpts containing credentials. Retry on next startup.
+            log.warn("Could not reconcile defaults for {} ({})", plugin.modId(), e.getClass().getSimpleName());
         }
-
-        writeRecordedVersion(dataFolder, current);
     }
 
     enum Kind { PROPERTIES, YAML }
@@ -70,7 +71,7 @@ public final class DefaultsReconciler {
      * (first install — the framework writes the default fresh) or the jar bundles no
      * such resource.
      */
-    static void reconcileFile(File dataFolder, String fileName, String jarDefault, Kind kind) {
+    static void reconcileFile(File dataFolder, String fileName, String jarDefault, Kind kind) throws IOException {
         if (jarDefault == null) {
             return; // plugin ships no bundled default for this file
         }
@@ -78,34 +79,36 @@ public final class DefaultsReconciler {
         if (!onDisk.isFile()) {
             return; // first install: nothing to reconcile yet
         }
-        try {
-            String current = Files.readString(onDisk.toPath(), StandardCharsets.UTF_8);
-            String merged = switch (kind) {
-                case PROPERTIES -> PropertiesDefaultsMerger.merge(current, jarDefault);
-                case YAML -> YamlDefaultsMerger.merge(current, jarDefault);
-            };
-            if (!merged.equals(current)) {
-                Files.writeString(onDisk.toPath(), merged, StandardCharsets.UTF_8);
-                log.info("Reconciled new default keys into {}", fileName);
-            }
-        } catch (Exception e) {
-            log.warn("Could not reconcile {}: {}", fileName, e.getMessage());
+        if (Files.isSymbolicLink(onDisk.toPath())) {
+            return;
+        }
+        String current = Files.readString(onDisk.toPath(), StandardCharsets.UTF_8);
+        String merged = switch (kind) {
+            case PROPERTIES -> PropertiesDefaultsMerger.merge(current, jarDefault);
+            case YAML -> YamlDefaultsMerger.merge(current, jarDefault);
+        };
+        if (!merged.equals(current)) {
+            replace(onDisk.toPath(), merged);
+            log.info("Reconciled new default keys into {}", fileName);
         }
     }
 
-    private static String versionOf(JavaPlugin plugin) {
+    private static void replace(Path file, String merged) throws IOException {
+        Path temp = Files.createTempFile(file.getParent(), ".defaults-", ".tmp");
         try {
-            return plugin.getPluginMeta().getVersion();
-        } catch (Throwable t) {
-            return null; // unusual hosts / test doubles — fall back to running every boot
+            Files.copy(file, temp, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.COPY_ATTRIBUTES);
+            Files.writeString(temp, merged, StandardCharsets.UTF_8);
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
         }
     }
 
-    private static String resource(JavaPlugin plugin, String name) {
-        try (InputStream in = plugin.getResource(name)) {
+    private static String resource(HiberniaMod plugin, String name) throws IOException {
+        try (InputStream in = plugin.openBundledResource(name)) {
             return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            return null;
         }
     }
 

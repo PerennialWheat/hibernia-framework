@@ -16,7 +16,7 @@ public class BigDecimalResolver implements ParameterResolver<BigDecimal> {
         // Strip thousands-separator commas before parsing. Players commonly
         // type formatted amounts like "19,993" copied from chat output; the
         // bare BigDecimal(String) ctor rejects them. Comma is treated as a
-        // thousands separator unconditionally â€” locale-mixed inputs that use
+        // thousands separator unconditionally — locale-mixed inputs that use
         // ',' as a decimal point are not supported.
         try {
             return Optional.of(new BigDecimal(token.replace(",", "")));

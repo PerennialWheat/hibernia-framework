@@ -11,6 +11,7 @@ import io.paradaux.hibernia.framework.i18n.Message;
 import io.paradaux.hibernia.framework.platform.HiberniaMod;
 import io.paradaux.hibernia.framework.platform.HiberniaScheduler;
 import io.paradaux.hibernia.framework.platform.PermissionChecker;
+import io.paradaux.hibernia.framework.upgrade.DefaultsReconciler;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -55,6 +56,9 @@ public final class HiberniaModule extends AbstractModule {
                 ? builder.permissionChecker
                 : PermissionChecker.defaults(builder.defaultPermissions);
 
+        if (builder.reconcileDefaults) {
+            DefaultsReconciler.reconcile(mod);
+        }
         this.configurationLoader = new ConfigurationLoader(mod);
         builder.configurationPackages.forEach(configurationLoader::scanPackage);
         builder.configurationComponents.forEach(configurationLoader::loadComponent);
@@ -124,6 +128,7 @@ public final class HiberniaModule extends AbstractModule {
         private final Set<String> defaultPermissions = new java.util.LinkedHashSet<>();
         private PermissionChecker permissionChecker;
         private boolean bindMessage = true;
+        private boolean reconcileDefaults = true;
 
         private Builder(HiberniaMod mod) {
             this.mod = Objects.requireNonNull(mod, "mod");
@@ -167,6 +172,12 @@ public final class HiberniaModule extends AbstractModule {
 
         public Builder permissions(PermissionChecker checker) {
             this.permissionChecker = Objects.requireNonNull(checker);
+            return this;
+        }
+
+        /** Skip on-disk defaults upgrades for mods that manage their own settings. */
+        public Builder withoutDefaultsReconciliation() {
+            reconcileDefaults = false;
             return this;
         }
 

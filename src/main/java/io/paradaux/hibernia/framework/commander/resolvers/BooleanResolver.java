@@ -15,7 +15,7 @@ import java.util.Optional;
  * {@code off}. Other inputs return {@link Optional#empty()}.
  *
  * <p>Tab completion deliberately surfaces only {@code true} / {@code false}
- * â€” the canonical pair â€” to avoid steering users toward shorthand that
+ * — the canonical pair — to avoid steering users toward shorthand that
  * isn't easy to skim in a chat command.
  */
 public class BooleanResolver implements ParameterResolver<Boolean> {

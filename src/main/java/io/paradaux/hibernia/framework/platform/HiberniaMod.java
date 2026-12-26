@@ -93,6 +93,7 @@ public final class HiberniaMod {
                     if (bundled != null && Files.exists(bundled)) {
                         return Files.newInputStream(bundled);
                     }
+                    return null; // Other mods can supply unrelated files of the same name.
                 }
             }
         } catch (RuntimeException | LinkageError ignored) {

@@ -1,6 +1,6 @@
 // NEOFORGE PORT of HiberniaFramework: a Java 21 library compiled against
 // NeoForge 21.1.x (Minecraft 1.21.1) instead of Paper. Upstream Paper-only
-// packages (usher/curator/upgrade/PAPI/OfflinePlayer resolver) stay in the tree
+// packages (usher/curator/PAPI/OfflinePlayer resolver) stay in the tree
 // but are excluded from the NeoForge compilation until they are ported.
 plugins {
     `java-library`
@@ -58,7 +58,6 @@ sourceSets {
             exclude(
                 "io/paradaux/hibernia/framework/usher/**",
                 "io/paradaux/hibernia/framework/curator/**",
-                "io/paradaux/hibernia/framework/upgrade/**",
                 "io/paradaux/hibernia/framework/i18n/PapiSupport.java",
                 "io/paradaux/hibernia/framework/i18n/PlaceholderApiSupport.java",
                 "io/paradaux/hibernia/framework/commander/resolvers/OfflinePlayerResolver.java",
@@ -71,9 +70,6 @@ sourceSets {
         java.exclude(
             "**/SuggestionQueriesTest.java",
             "**/DialogViewTest.java",
-            "**/DefaultsReconcilerTest.java",
-            "**/PropertiesDefaultsMergerEdgeTest.java",
-            "**/PropertiesDefaultsMergerTest.java",
             "io/paradaux/hibernia/framework/commander/CommandManagerRegistrationTest.java",
             "io/paradaux/hibernia/framework/commander/CommandManagerResolverTest.java",
             "io/paradaux/hibernia/framework/commander/CommandManagerTest.java",
@@ -100,8 +96,6 @@ sourceSets {
             "io/paradaux/hibernia/framework/i18n/MessageTest.java",
             "io/paradaux/hibernia/framework/upgrade/DefaultsReconcilerEdgeTest.java",
             "io/paradaux/hibernia/framework/upgrade/DefaultsReconcilerPluginTest.java",
-            "io/paradaux/hibernia/framework/upgrade/YamlDefaultsMergerEdgeTest.java",
-            "io/paradaux/hibernia/framework/upgrade/YamlDefaultsMergerTest.java",
             "io/paradaux/hibernia/framework/usher/binders/BuiltinInputBindersTest.java",
             "io/paradaux/hibernia/framework/usher/ClickEvents.java",
             "io/paradaux/hibernia/framework/usher/DialogClickRoutingTest.java",
@@ -117,4 +111,8 @@ tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // NeoForge's log configuration writes logs relative to the test working directory.
+    workingDir = layout.buildDirectory.get().asFile
+}

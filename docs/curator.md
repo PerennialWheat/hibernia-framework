@@ -1,5 +1,7 @@
 # Chest menus (Curator)
 
+> **[NeoForge port](neoforge.md)** — Use `ChestScreen` and `ChestLayout` on 1.21.1. Curator is excluded from this build. The Paper examples below remain upstream reference.
+
 The `curator` tier provides chest inventory GUIs using Hibernia's handler, annotation, model and flow
 patterns. It complements Usher: a dialog can collect search options, then open a chest menu for
 visual results. Menu handlers are Guice-managed services; each opening receives a separate model.

@@ -1,5 +1,7 @@
 # Hibernia Framework — Documentation
 
+> **[NeoForge port](neoforge.md)** — Start with the local Java 21 composite and the host mod bootstrap. The Paper examples below remain upstream reference.
+
 A Spring-like library for PaperMC plugins. It owns the **entrypoint tier** — commands, dialogs, event
 listeners, configuration, messaging — and the dependency-injection glue that wires them to your
 services, so your plugin keeps a clean *entrypoint → service → persistence* layering instead of

@@ -1,5 +1,7 @@
 # Exceptions
 
+> **[NeoForge port](neoforge.md)** — Keep domain exceptions. Adapt sender and message rendering to the NeoForge command source. The Paper examples below remain upstream reference.
+
 [← Docs index](README.md)
 
 The framework ships a small set of unchecked, HTTP-semantic exceptions. The intended pattern is to

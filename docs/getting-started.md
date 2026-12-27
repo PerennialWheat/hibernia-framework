@@ -1,5 +1,7 @@
 # Getting started
 
+> **[NeoForge port](neoforge.md)** — Start with the local Java 21 composite and the host mod bootstrap. The Paper examples below remain upstream reference.
+
 [← Docs index](README.md)
 
 ## Requirements

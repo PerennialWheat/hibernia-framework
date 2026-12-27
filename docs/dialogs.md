@@ -1,5 +1,7 @@
 # Dialogs (Usher)
 
+> **[NeoForge port](neoforge.md)** — Use chest menus and anvil prompts on 1.21.1. Usher is excluded from this build. The Paper examples below remain upstream reference.
+
 [← Docs index](README.md)
 
 `usher` is to Paper's [Dialog API](https://docs.papermc.io/paper/dev/dialogs/) what

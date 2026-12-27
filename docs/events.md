@@ -1,5 +1,7 @@
 # Events
 
+> **[NeoForge port](neoforge.md)** — Register game listeners on the NeoForge event bus with `@SubscribeEvent`. The Paper examples below remain upstream reference.
+
 [← Docs index](README.md)
 
 Event listeners are the other half of the entrypoint tier (alongside commands and dialogs). The

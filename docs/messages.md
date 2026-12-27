@@ -1,5 +1,7 @@
 # Messages & i18n
 
+> **[NeoForge port](neoforge.md)** — Use `MinecraftText` for the game boundary. Bukkit PlaceholderAPI is excluded. The Paper examples below remain upstream reference.
+
 [← Docs index](README.md)
 
 The `i18n` module is a templated, MiniMessage-formatted, **locale-aware** messaging system over

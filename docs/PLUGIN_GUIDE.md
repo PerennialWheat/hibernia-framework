@@ -1,5 +1,7 @@
 # HiberniaFramework — Plugin Integration Guide
 
+> **[NeoForge port](neoforge.md)** — Start with the local Java 21 composite and the host mod bootstrap. The Paper examples below remain upstream reference.
+
 This guide explains how to integrate `hibernia-framework` into a PaperMC plugin.
 The framework provides Guice-based dependency injection, an annotation-driven command
 system built on Brigadier, reflective configuration injection, and MiniMessage-powered i18n.

@@ -1,5 +1,10 @@
 # Hibernia Framework
 
+**NeoForge branch for Minecraft 1.21.1.** Read [the port guide](docs/neoforge.md)
+before building. Treasury embeds the shared runtime. The Paper plugin samples,
+published dependencies and original module descriptions below are retained
+for upstream development.
+
 This project is a framework for building Minecraft plugins with an emphasis on an Event-Service-Dao architecture. An event in this context is anything which causes an action. In a REST API this would usually be a controller, here it would be a command and or game event.
 
 The framework deliberately covers the **entrypoint tier** (commands, event listeners, configuration, messaging) plus the DI glue; the service and persistence tiers belong to your plugin. The framework's job is to make the separation of concerns natural — thin annotated entrypoints, constructor-injected services — not to own your business logic or database.

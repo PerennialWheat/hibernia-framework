@@ -1,5 +1,7 @@
 # Configuration
 
+> **[NeoForge port](neoforge.md)** — Use the host mod directory under `config/` and its own reload command. The Paper examples below remain upstream reference.
+
 [← Docs index](README.md)
 
 The `configurator` module maps `config.yml` onto annotated POJOs — analogous to Spring's `@Value`. You

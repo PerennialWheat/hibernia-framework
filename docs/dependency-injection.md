@@ -1,5 +1,7 @@
 # Dependency injection
 
+> **[NeoForge port](neoforge.md)** — Bind the host `HiberniaMod` and use the local composite dependency. The Paper examples below remain upstream reference.
+
 [← Docs index](README.md)
 
 The framework is built on [Google Guice](https://github.com/google/guice) 7. Guice is exposed as an

@@ -1,5 +1,7 @@
 # Commands (`commander`)
 
+> **[NeoForge port](neoforge.md)** — Use `CommandSourceStack` or `ServerPlayer`. Paper offline-player and suggestion classes are excluded. The Paper examples below remain upstream reference.
+
 [← Docs index](README.md)
 
 `commander` builds a Brigadier command tree from annotated handler classes and registers it with Paper.
